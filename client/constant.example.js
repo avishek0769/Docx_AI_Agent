@@ -1,1 +1,1 @@
-export const LICENSE_KEY = "EXAMPLE"
+export const LICENSE_KEY = "EXAMPLE";

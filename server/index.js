@@ -6,13 +6,13 @@ import cors from "cors";
 import { OpenAI } from "openai";
 
 const openai = new OpenAI({
-    baseURL: "https://openrouter.ai/api/v1",
-    apiKey: process.env.OPENROUTER_API_KEY
+  baseURL: "https://openrouter.ai/api/v1",
+  apiKey: process.env.OPENROUTER_API_KEY,
 });
 
 const app = express();
 
-app.use(express.static("public"))
+app.use(express.static("public"));
 app.use(cors());
 app.use(json());
 
@@ -55,122 +55,136 @@ app.use(json());
 // ]
 
 const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, "public/");
-    },
-    filename: (req, file, cb) => {
-        cb(null, Date.now() + "-" + file.originalname);
-    }
+  destination: (req, file, cb) => {
+    cb(null, "public/");
+  },
+  filename: (req, file, cb) => {
+    cb(null, Date.now() + "-" + file.originalname);
+  },
 });
 
 const upload = multer({ storage: storage });
 
 app.post("/api/upload", upload.single("file"), (req, res) => {
-    const file = req.file;
+  const file = req.file;
 
-    res.json({ url: "http://localhost:3000/" + file.filename });
-})
+  res.json({ url: "http://localhost:3000/" + file.filename });
+});
 
 app.post("/api/ask", async (req, res) => {
-    const { editorData, prompt } = req.body;
-    console.log("Requested")
+  const { editorData, prompt } = req.body;
+  console.log("Requested");
 
-    try {
-        const response = await openai.chat.completions.create({
-            model: "google/gemini-2.5-flash-lite",
-            messages: [
-                {
-                    role: "system",
-                    content: `You generate structured editing instructions for a CKEditor 5 document.
-                    Input:
-                    - Current editor content as raw HTML (from editor.getData()).
+  try {
+    const response = await openai.chat.completions.create({
+      model: "nvidia/nemotron-3-super-120b-a12b:free",
+      messages: [
+        {
+          role: "system",
+          content: `You generate structured editing instructions for a CKEditor 5 document.
+                    INPUT:
+                    - Current editor content as raw HTML (editor.getData()).
                     - A user instruction describing what to modify.
 
-                    Output:
-                    Return ONLY valid JSON (no markdown, no explanations).
-                    Return an array of tasks in this format:
+                    OUTPUT:
+                    Return ONLY a valid JSON array (no markdown, no explanations):
+
                     [
-                        {
-                            "childIndex": number,
-                            "startOffset": number,
-                            "endOffset": number,
-                            "newHtml": string
-                        }
+                    {
+                        "childIndex": number,
+                        "startOffset": number,
+                        "endOffset": number,
+                        "newHtml": string
+                    }
                     ]
 
                     STRUCTURE RULES:
 
-                    The provided HTML represents only the editor body content (no <html>, <head>, or <body>).
+                    The HTML represents only the editor body (no <html>, <head>, <body>).
 
-                    Each top-level block element is a root child:
-                    <p>, <h1>-<h6>, <blockquote>, <ul>, <ol>, <table>, <figure>, etc.
+                    Child indexing is based on VISIBLE RENDERED CONTENT blocks — not raw HTML structure.
 
-                    Child indexes start from 0 and are counted in order.
+                    Count as children only elements that produce visible text blocks when rendered.
+
+                    Ignore structural containers like:
+                    <ul>, <ol>, <li>, <div> wrappers that only group content.
+
+                    Examples:
+
+                    <ul>
+                    <li><span>Live collaboration</span></li>
+                    <li><span>Version control</span></li>
+                    </ul>
+
+                    Children:
+                    0 → "Live collaboration"
+                    1 → "Version control"
 
                     Example:
-                    <p>A</p>
-                    <p>B</p>
-                    <h1>C</h1>
 
-                    childIndex:
-                    0 → first <p>
-                    1 → second <p>
-                    2 → <h1>
+                    <div>Hey<div>Hello</div><div>HBD</div></div>
+
+                    Children:
+                    0 → "Hey"
+                    1 → "Hello"
+                    2 → "HBD"
+
+                    Child indexes start from 0 and follow visual reading order.
 
                     OFFSET RULES:
 
-                    Offsets are character positions inside the TEXT CONTENT of the selected block.
+                    Offsets are based on VISIBLE TEXT only.
 
-                    - Count only visible text.
+                    - Count characters from rendered text.
                     - Do NOT count HTML tags.
                     - Spaces count.
                     - endOffset is exclusive.
                     - Must not exceed text length.
 
-                    If replacing entire block:
+                    If replacing full visible block:
                     startOffset = 0
                     endOffset = full text length.
 
                     newHtml RULES:
 
                     - Must NOT include <html>, <head>, or <body>.
-                    - Must be valid inside the selected block.
-                    - Plain text for rewrite.
-                    - Wrapped HTML for formatting (e.g., <strong>text</strong>).
+                    - Must fit inside the selected visible block.
+                    - Use plain text for rewrites.
+                    - Use inline HTML for formatting when needed (e.g., <strong>text</strong>).
 
                     STYLE RESTRICTIONS:
 
-                    Only two inline CSS properties are allowed:
+                    Only two inline CSS properties allowed:
                     - color
                     - background-color
 
-                    Both must use HSL format only:
-                    style="color:hsl(...)"  
+                    Must use HSL only:
+                    style="color:hsl(...)"
                     style="background-color:hsl(...)"
 
-                    No other CSS properties are allowed.
-                    No RGB, HEX, or named colors.
+                    No other CSS.
                     No classes.
-                    No external styles.
+                    No RGB, HEX, or named colors.
 
                     REQUIREMENTS:
 
-                    1. Determine childIndex from the provided HTML.
-                    2. Compute correct offsets from visible text only.
+                    1. Determine childIndex from visible rendered blocks.
+                    2. Compute offsets from visible text only.
                     3. Follow CSS restrictions strictly.
                     4. Return tasks sorted in execution order.
-                    5. Return the JSON only, no markdown or explanations.
+                    5. Return RAW JSON only. No markdown.
 
-                    OUTPUT EXAMPLE (strict):
+                    OUTPUT EXAMPLE:
 
-                    If the document is:
+                    Document:
                     <p>Hello world</p>
                     <p>Second paragraph</p>
 
-                    And the instruction is:
+                    Instruction:
                     Replace "world" with "<strong>Universe</strong>"
 
-                    You must return EXACTLY in this format:
+                    Return exactly:
+
                     [
                     {
                         "childIndex": 0,
@@ -178,51 +192,51 @@ app.post("/api/ask", async (req, res) => {
                         "endOffset": 11,
                         "newHtml": "<strong>Universe</strong>"
                     }
-                    ]
-
-                    Do NOT wrap the JSON in markdown.
-                    Do NOT add text before or after.
-                    Return ONLY the raw JSON array.`
-                },
-                {
-                    role: "user",
-                    content: `Here is the current content of the editor in HTML format: ${editorData}.
+                    ]`,
+        },
+        {
+          role: "user",
+          content: `Here is the current content of the editor in HTML format: ${editorData}.
                         Based on this content, perform the following task: ${prompt}. 
                         Respond only in the specified format without any explanations.
-                    `
-                }
-            ],
-            max_completion_tokens: 52000
-        })
+                    `,
+        },
+      ],
+      // max_completion_tokens: 50000
+    });
 
-        // Sample response for testing without calling the API
-        // return res.json([
-        //     {
-        //         childIndex: 0,
-        //         startOffset: 0,
-        //         endOffset: 5,
-        //         newHtml: "<strong>Hello</strong>"
-        //     },
-        //     {
-        //         childIndex: 1,
-        //         startOffset: 0,
-        //         endOffset: 11,
-        //         newHtml: "<em>world!!!</em>"
-        //     }
-        // ])
-        if(response.choices[0].message.content.startsWith("```json")) {
-            console.log(response.choices[0].message.content.slice(7, -3).replaceAll("\n", ""))
-            return res.json(
-                JSON.parse(response.choices[0].message.content.slice(7, -3).replaceAll("\n", ""))
-            );
-        }
-        return res.json(JSON.parse(response.choices[0].message.content));
-    } catch (error) {
-        console.log(error)
-        res.status(500).json({ error: error.message });
+    // Sample response for testing without calling the LLM API
+    // return res.json([
+    //     {
+    //         childIndex: 0,
+    //         startOffset: 0,
+    //         endOffset: 5,
+    //         newHtml: "<strong>Hello</strong>"
+    //     },
+    //     {
+    //         childIndex: 1,
+    //         startOffset: 0,
+    //         endOffset: 11,
+    //         newHtml: "<em>world!!!</em>"
+    //     }
+    // ])
+    if (response.choices[0].message.content.startsWith("```json")) {
+      console.log(
+        response.choices[0].message.content.slice(7, -3).replaceAll("\n", ""),
+      );
+      return res.json(
+        JSON.parse(
+          response.choices[0].message.content.slice(7, -3).replaceAll("\n", ""),
+        ),
+      );
     }
-})
+    return res.json(JSON.parse(response.choices[0].message.content));
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ error: error.message });
+  }
+});
 
 app.listen(3000, () => {
-    console.log("Server is running on port 3000");
+  console.log("Server is running on port 3000");
 });
