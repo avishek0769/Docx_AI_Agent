@@ -6,8 +6,8 @@ import cors from "cors";
 import { OpenAI } from "openai";
 
 const openai = new OpenAI({
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY,
+    baseURL: "https://openrouter.ai/api/v1",
+    apiKey: process.env.OPENROUTER_API_KEY,
 });
 
 const app = express();
@@ -55,33 +55,33 @@ app.use(json());
 // ]
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, "public/");
-  },
-  filename: (req, file, cb) => {
-    cb(null, Date.now() + "-" + file.originalname);
-  },
+    destination: (req, file, cb) => {
+        cb(null, "public/");
+    },
+    filename: (req, file, cb) => {
+        cb(null, Date.now() + "-" + file.originalname);
+    },
 });
 
 const upload = multer({ storage: storage });
 
 app.post("/api/upload", upload.single("file"), (req, res) => {
-  const file = req.file;
+    const file = req.file;
 
-  res.json({ url: "http://localhost:3000/" + file.filename });
+    res.json({ url: "http://localhost:3000/" + file.filename });
 });
 
 app.post("/api/ask", async (req, res) => {
-  const { editorData, prompt } = req.body;
-  console.log("Requested");
+    const { editorData, prompt } = req.body;
+    console.log("Requested");
 
-  try {
-    const response = await openai.chat.completions.create({
-      model: "nvidia/nemotron-3-super-120b-a12b:free",
-      messages: [
-        {
-          role: "system",
-          content: `You generate structured editing instructions for a CKEditor 5 document.
+    try {
+        const response = await openai.chat.completions.create({
+            model: "nvidia/nemotron-3-super-120b-a12b:free",
+            messages: [
+                {
+                    role: "system",
+                    content: `You generate structured editing instructions for a CKEditor 5 document.
                     INPUT:
                     - Current editor content as raw HTML (editor.getData()).
                     - A user instruction describing what to modify.
@@ -193,50 +193,55 @@ app.post("/api/ask", async (req, res) => {
                         "newHtml": "<strong>Universe</strong>"
                     }
                     ]`,
-        },
-        {
-          role: "user",
-          content: `Here is the current content of the editor in HTML format: ${editorData}.
+                },
+                {
+                    role: "user",
+                    content: `Here is the current content of the editor in HTML format: ${editorData}.
                         Based on this content, perform the following task: ${prompt}. 
                         Respond only in the specified format without any explanations.
                     `,
-        },
-      ],
-      // max_completion_tokens: 50000
-    });
+                },
+            ],
+            // max_completion_tokens: 50000
+        });
 
-    // Sample response for testing without calling the LLM API
-    // return res.json([
-    //     {
-    //         childIndex: 0,
-    //         startOffset: 0,
-    //         endOffset: 5,
-    //         newHtml: "<strong>Hello</strong>"
-    //     },
-    //     {
-    //         childIndex: 1,
-    //         startOffset: 0,
-    //         endOffset: 11,
-    //         newHtml: "<em>world!!!</em>"
-    //     }
-    // ])
-    if (response.choices[0].message.content.startsWith("```json")) {
-      console.log(
-        response.choices[0].message.content.slice(7, -3).replaceAll("\n", ""),
-      );
-      return res.json(
-        JSON.parse(
-          response.choices[0].message.content.slice(7, -3).replaceAll("\n", ""),
-        ),
-      );
+        // Sample response for testing without calling the LLM API
+        // return res.json([
+        //     {
+        //         childIndex: 0,
+        //         startOffset: 0,
+        //         endOffset: 5,
+        //         newHtml: "<strong>Hello</strong>"
+        //     },
+        //     {
+        //         childIndex: 1,
+        //         startOffset: 0,
+        //         endOffset: 11,
+        //         newHtml: "<em>world!!!</em>"
+        //     }
+        // ])
+        console.log(response.choices[0].message.content);
+        if (response.choices[0].message.content.startsWith("```json")) {
+            console.log(
+                response.choices[0].message.content
+                    .slice(7, -3)
+                    .replaceAll("\n", ""),
+            );
+            return res.json(
+                JSON.parse(
+                    response.choices[0].message.content
+                        .slice(7, -3)
+                        .replaceAll("\n", ""),
+                ),
+            );
+        }
+        return res.json(JSON.parse(response.choices[0].message.content));
+    } catch (error) {
+        console.log(error);
+        res.status(500).json({ error: error.message });
     }
-    return res.json(JSON.parse(response.choices[0].message.content));
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({ error: error.message });
-  }
 });
 
 app.listen(3000, () => {
-  console.log("Server is running on port 3000");
+    console.log("Server is running on port 3000");
 });
